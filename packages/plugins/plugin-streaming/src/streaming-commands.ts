@@ -1,3 +1,5 @@
+import type { Node } from '@milkdown/prose/model'
+
 import { commandsCtx } from '@milkdown/core'
 import { startDiffReviewFromDocCmd } from '@milkdown/plugin-diff'
 import { Slice } from '@milkdown/prose/model'
@@ -14,6 +16,28 @@ import { withMeta } from './__internal__/with-meta'
 import { performFlush } from './flush'
 import { streamingConfig } from './streaming-config'
 import { streamingPluginKey } from './streaming-plugin'
+
+/// Move a collapsed insert point between the children of the doc forward
+/// past each child that no block can go before. The default block of the
+/// doc, such as a paragraph, stands for the streamed blocks. The point
+/// moves while that block at the point would make the children after it
+/// invalid, such as a node that must be the first child of the doc. An
+/// insert point in a textblock or other node stays as it is.
+export function skipLeadingChildren(doc: Node, pos: number): number {
+  const $pos = doc.resolve(pos)
+  if ($pos.depth !== 0) return pos
+  const block = doc.type.contentMatch.defaultType
+  if (!block) return pos
+  for (let index = $pos.index(); index < doc.childCount; index++) {
+    const match = doc
+      .contentMatchAt(index)
+      .matchType(block)
+      ?.matchFragment(doc.content, index)
+    if (match?.validEnd) break
+    pos += doc.child(index).nodeSize
+  }
+  return pos
+}
 
 /// Start a streaming session. The command captures the current doc and
 /// locks editing. Pass `{ insertAt: 'cursor' }` or `{ insertAt: <pos> }`
@@ -74,6 +98,9 @@ export const startStreamingCmd = $command('StartStreaming', () => {
             insertEndPos = resolved.after(resolved.depth)
           }
         }
+
+        if (insertEndPos == null || insertEndPos === insertPos)
+          insertPos = skipLeadingChildren(state.doc, insertPos)
       }
 
       const tr = state.tr.setMeta(streamingPluginKey, {
